@@ -1,17 +1,15 @@
 # One-shot del banco de sangre
 
-`solucion/` es el resultado que generó la IA. Para repetir el ejercicio se borra de la copia.
+Desde la raíz del repositorio, copiar el kit y los datos a una carpeta aparte. Así la IA no ve la solución existente.
 
 ```
-cp -r /ruta/a/one-shot ~/prueba-one-shot
+cp -r one-shot ~/prueba-one-shot
+cp -r datos ~/prueba-one-shot/datos
 cd ~/prueba-one-shot
-rm -r solucion
 git init -q && git add -A && git -c user.name=base -c user.email=base@localhost commit -qm base
 claude --permission-mode auto
 ```
 
-Dentro de Claude Code, pegar el contenido completo de `GOAL.txt`. `/goal` sin argumentos muestra el avance y `/goal clear` lo cancela.
+Dentro de Claude Code, pegar el contenido completo de `GOAL.txt`. La IA crea `solucion/` y la revisa con la skill `verificar-entrega`.
 
-Sin abrir la interfaz: `claude -p "$(cat GOAL.txt)" --permission-mode auto`
-
-Se necesita Python 3.11 o superior. Copiar la carpeta fuera del proyecto original es importante: ahí no se ven ni la solución existente ni sus instrucciones.
+Se necesita Python 3.11 o superior y `pytest`.

@@ -218,7 +218,7 @@ Cómo se validó:
 
 ## Comparación: desarrollo supervisado y «semi supervisado»
 
-La solución de este repositorio se construyó por partes, con una persona decidiendo en cada paso. Para compararla, se pidió a la misma IA construir todo de nuevo con un solo prompt y sin intervención. Está en `one-shot/`: el prompt (`GOAL.txt`), las dos skills que lo guían y el código que generó (`one-shot/solucion/`).
+La solución de este repositorio se construyó por partes, con una persona decidiendo en cada paso. Para compararla, se pidió a la misma IA construir todo de nuevo con un solo prompt y sin intervención. En `one-shot/` están el prompt (`GOAL.txt`), las dos skills que lo guían y cómo repetirlo (`COMO_USAR.md`). El código que generó no se incluye.
 
 No partió de cero: las skills incluyen las decisiones ya tomadas aquí y un verificador con los resultados esperados. Por eso es «semi supervisado».
 

@@ -47,7 +47,7 @@ def banco_con(unidades: list[Unidad]) -> BancoDeSangre:
     return BancoDeSangre(unidades, [], [], [], Umbrales({}, {}), {})
 
 
-def solicitud(request_id: str, receptor: str, cantidad: int = 1,
-              fecha_hora: datetime = AHORA) -> Solicitud:
+def solicitud(request_id: str, receptor: str, cantidad: int = 1, fecha_hora: datetime = AHORA,
+              componente: Componente = Componente.GLOBULOS_ROJOS) -> Solicitud:
     return Solicitud(request_id, 999003, "PAC-1", 7, GrupoSanguineo.desde_texto(receptor),
-                     Componente.GLOBULOS_ROJOS, cantidad, fecha_hora)
+                     componente, cantidad, fecha_hora)

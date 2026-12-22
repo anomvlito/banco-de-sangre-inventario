@@ -37,7 +37,7 @@ class BancoDeSangre:
         self.umbrales = umbrales
         self.catalogos = catalogos
         self._procesadas: dict[str, tuple[Solicitud, ResultadoSolicitud]] = {}
-        self._candado = threading.Lock()
+        self._candado = threading.RLock()
 
     @property
     def unidades(self) -> tuple[Unidad, ...]:
@@ -63,7 +63,7 @@ class BancoDeSangre:
 
     def solicitar(self, solicitud: Solicitud, ahora: datetime) -> ResultadoSolicitud:
         with self._candado:
-            self._liberar_reservas_expiradas(ahora)
+            self._actualizar(ahora)
             previa = self._procesadas.get(solicitud.request_id)
             if previa is not None:
                 original, resultado = previa
@@ -80,6 +80,7 @@ class BancoDeSangre:
         self, grupo: GrupoSanguineo, componente: Componente, fecha_extraccion: date, ahora: datetime,
     ) -> Unidad:
         with self._candado:
+            self._actualizar(ahora)
             if fecha_extraccion > ahora.date():
                 raise DatoInvalido("la fecha de extracción no puede ser futura")
             unidad = Unidad(self._siguiente_unidad_id(), grupo, componente, fecha_extraccion)
@@ -94,22 +95,19 @@ class BancoDeSangre:
 
     def transfundir(self, unidad_id: str, ahora: datetime) -> None:
         with self._candado:
-            self._liberar_reservas_expiradas(ahora)
+            self._actualizar(ahora)
             unidad = self.unidad(unidad_id)
             if unidad.vencida_en(ahora.date()):
-                if unidad.estado in ESTADOS_VIGENTES:
-                    unidad.descartar(ahora, f"vencida el {unidad.vence.isoformat()}")
                 raise UnidadVencida(f"{unidad_id} venció el {unidad.vence.isoformat()}")
             unidad.transfundir(ahora)
 
     def liberar_reservas_expiradas(self, ahora: datetime) -> list[Unidad]:
         with self._candado:
-            return self._liberar_reservas_expiradas(ahora)
+            return self._actualizar(ahora)
 
     def alertas(self, ahora: datetime) -> Alertas:
         with self._candado:
-            self._liberar_reservas_expiradas(ahora)
-            self._descartar_vencidas(ahora)
+            self._actualizar(ahora)
             hoy = ahora.date()
             por_vencer = []
             for unidad in self._unidades.values():
@@ -126,11 +124,11 @@ class BancoDeSangre:
             ]
             por_vencer.sort(key=lambda a: (a.vence, a.unidad_id))
             return Alertas(tuple(por_vencer), tuple(stock_bajo),
-                           tuple(self._sugerencias_reasignacion(hoy)))
+                           tuple(self._sugerencias_reasignacion()))
 
     def reasignar(self, unidad_actual_id: str, unidad_nueva_id: str, ahora: datetime) -> None:
         with self._candado:
-            self._liberar_reservas_expiradas(ahora)
+            self._actualizar(ahora)
             actual = self.unidad(unidad_actual_id)
             nueva = self.unidad(unidad_nueva_id)
             if actual.estado != EstadoUnidad.RESERVADA or actual.reservada_para not in self._procesadas:
@@ -141,8 +139,6 @@ class BancoDeSangre:
                 raise ReasignacionInvalida(f"{unidad_nueva_id} no está disponible")
             if not receptor.puede_recibir_de(nueva.grupo):
                 raise ReasignacionInvalida(f"{unidad_nueva_id} no es compatible con {receptor}")
-            if nueva.vencida_en(ahora.date()):
-                raise ReasignacionInvalida(f"{unidad_nueva_id} está vencida")
             if receptor.nivel_preferencia(nueva.grupo) >= receptor.nivel_preferencia(actual.grupo):
                 raise ReasignacionInvalida(
                     f"{unidad_nueva_id} no mejora el nivel de preferencia de {unidad_actual_id}")
@@ -152,11 +148,8 @@ class BancoDeSangre:
             unidades = tuple(unidad_nueva_id if u == unidad_actual_id else u for u in resultado.unidades)
             self._procesadas[solicitud.request_id] = (solicitud, replace(resultado, unidades=unidades))
 
-    def _sugerencias_reasignacion(self, hoy: date) -> list[SugerenciaReasignacion]:
-        disponibles = [
-            u for u in self._unidades.values()
-            if u.estado == EstadoUnidad.DISPONIBLE and not u.vencida_en(hoy)
-        ]
+    def _sugerencias_reasignacion(self) -> list[SugerenciaReasignacion]:
+        disponibles = [u for u in self._unidades.values() if u.estado == EstadoUnidad.DISPONIBLE]
         reservas = []
         for unidad in self._unidades.values():
             if unidad.estado == EstadoUnidad.RESERVADA and unidad.reservada_para in self._procesadas:
@@ -183,13 +176,14 @@ class BancoDeSangre:
                 mejor.unidad_id, mejor.grupo))
         return sugerencias
 
-    def stock_disponible(self, hoy: date) -> Counter[GrupoSanguineo]:
-        return Counter(
-            u.grupo for u in self._unidades.values()
-            if u.componente == Componente.GLOBULOS_ROJOS
-            and u.estado == EstadoUnidad.DISPONIBLE
-            and not u.vencida_en(hoy)
-        )
+    def stock_disponible(self, dia: date) -> Counter[GrupoSanguineo]:
+        with self._candado:
+            return Counter(
+                u.grupo for u in self._unidades.values()
+                if u.componente == Componente.GLOBULOS_ROJOS
+                and u.estado == EstadoUnidad.DISPONIBLE
+                and not u.vencida_en(dia)
+            )
 
     def donantes_elegibles(self, hoy: date, grupo: GrupoSanguineo | None = None) -> list[Donante]:
         elegibles = [
@@ -207,16 +201,11 @@ class BancoDeSangre:
     def recomendacion_semanal(
         self, ahora: datetime, demanda_diaria: dict[GrupoSanguineo, float] | None = None,
     ) -> list[RecomendacionPedido]:
-        if demanda_diaria is None:
-            demanda_diaria = self.demanda_diaria_observada()
-        hoy = ahora.date()
-        fin_semana = hoy + timedelta(days=DIAS_RECOMENDACION)
-        vigentes = Counter(
-            u.grupo for u in self._unidades.values()
-            if u.componente == Componente.GLOBULOS_ROJOS
-            and u.estado == EstadoUnidad.DISPONIBLE
-            and not u.vencida_en(fin_semana)
-        )
+        with self._candado:
+            self._actualizar(ahora)
+            if demanda_diaria is None:
+                demanda_diaria = self.demanda_diaria_observada()
+            vigentes = self.stock_disponible(ahora.date() + timedelta(days=DIAS_RECOMENDACION))
         minimos = self.umbrales.stock_minimo_globulos_rojos
         grupos = list(minimos) + [g for g in demanda_diaria if g not in minimos]
         return [
@@ -230,15 +219,16 @@ class BancoDeSangre:
         ]
 
     def demanda_diaria_observada(self) -> dict[GrupoSanguineo, float]:
+        with self._candado:
+            atendidas = [
+                (solicitud, resultado) for solicitud, resultado in self._procesadas.values()
+                if solicitud.componente == Componente.GLOBULOS_ROJOS
+            ]
         consumo: Counter[GrupoSanguineo] = Counter()
-        dias = set()
-        for solicitud, resultado in self._procesadas.values():
-            dias.add(solicitud.fecha_hora.date())
-            for unidad_id in resultado.unidades:
-                consumo[self._unidades[unidad_id].grupo] += 1
+        for solicitud, resultado in atendidas:
+            consumo.update(self._unidades[unidad_id].grupo for unidad_id in resultado.unidades)
             consumo[solicitud.receptor] += resultado.faltan
-        if not dias:
-            return {}
+        dias = {solicitud.fecha_hora.date() for solicitud, _ in atendidas}
         return {grupo: total / len(dias) for grupo, total in consumo.items()}
 
     def registro_de_cambios(self) -> list[CambioEstado]:
@@ -275,7 +265,7 @@ class BancoDeSangre:
             return ResultadoSolicitud(solicitud.request_id, EstadoSolicitud.RECHAZADA, (),
                                       faltan=solicitud.cantidad,
                                       motivo="componente fuera de alcance")
-        candidatas = self._candidatas(solicitud, ahora)
+        candidatas = self._candidatas(solicitud)
         if not candidatas:
             return ResultadoSolicitud(solicitud.request_id, EstadoSolicitud.RECHAZADA, (),
                                       faltan=solicitud.cantidad, motivo="sin unidades compatibles")
@@ -293,36 +283,28 @@ class BancoDeSangre:
         return ResultadoSolicitud(solicitud.request_id, estado,
                                   tuple(u.unidad_id for u in elegidas), faltan, motivo)
 
-    def _candidatas(self, solicitud: Solicitud, ahora: datetime) -> list[Unidad]:
-        hoy = ahora.date()
+    def _candidatas(self, solicitud: Solicitud) -> list[Unidad]:
         receptor = solicitud.receptor
-        candidatas = []
-        for unidad in self._unidades.values():
-            if (unidad.componente != solicitud.componente
-                    or unidad.estado != EstadoUnidad.DISPONIBLE
-                    or not receptor.puede_recibir_de(unidad.grupo)):
-                continue
-            if unidad.vencida_en(hoy):
-                unidad.descartar(ahora, f"vencida el {unidad.vence.isoformat()}")
-                continue
-            candidatas.append(unidad)
-
-        return sorted(candidatas, key=lambda u: (receptor.nivel_preferencia(u.grupo), u.vence))
+        compatibles = [
+            u for u in self._unidades.values()
+            if u.componente == solicitud.componente
+            and u.estado == EstadoUnidad.DISPONIBLE
+            and receptor.puede_recibir_de(u.grupo)
+        ]
+        return sorted(compatibles, key=lambda u: (receptor.nivel_preferencia(u.grupo), u.vence))
 
     def _siguiente_unidad_id(self) -> str:
         numeros = [int(i.split("-")[1]) for i in self._unidades if i.split("-")[-1].isdigit()]
         return f"U-{max(numeros, default=1000) + 1}"
 
-    def _liberar_reservas_expiradas(self, ahora: datetime) -> list[Unidad]:
+    def _actualizar(self, ahora: datetime) -> list[Unidad]:
         liberadas = [u for u in self._unidades.values() if u.reserva_expirada_en(ahora)]
         for unidad in liberadas:
             unidad.liberar(ahora, "reserva sin usar por 24 h")
-        return liberadas
-
-    def _descartar_vencidas(self, ahora: datetime) -> None:
         for unidad in self._unidades.values():
             if unidad.estado in ESTADOS_VIGENTES and unidad.vencida_en(ahora.date()):
                 unidad.descartar(ahora, f"vencida el {unidad.vence.isoformat()}")
+        return liberadas
 
 
 def _indexar(objetos, clave, tipo: str) -> dict:

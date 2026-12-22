@@ -1,6 +1,7 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from banco_sangre.banco import BancoDeSangre
+from banco_sangre.carga import cargar_banco
 from banco_sangre.modelos import Componente, GrupoSanguineo, Umbrales, Unidad
 from tests.conftest import AHORA, banco_con, solicitud
 
@@ -39,3 +40,18 @@ def test_demanda_observada_incluye_lo_que_falto():
     banco = banco_con([_globulos("U-1", "O-", date(2026, 12, 10))])
     banco.solicitar(solicitud("REQ-1", "O-", cantidad=3), AHORA)
     assert banco.demanda_diaria_observada() == {o_neg: 3}
+
+
+def test_demanda_observada_ignora_componentes_fuera_de_alcance():
+    banco = banco_con([])
+    banco.solicitar(solicitud("REQ-1", "B-", cantidad=30, componente=Componente.PLASMA), AHORA)
+    assert banco.demanda_diaria_observada() == {}
+
+
+def test_suma_recomendacion_no_depende_de_haber_mirado_las_alertas():
+    ahora = datetime(2026, 12, 17, 15, 0)
+    directa, con_alertas = cargar_banco(), cargar_banco()
+    for banco in (directa, con_alertas):
+        banco.procesar_solicitudes()
+    con_alertas.alertas(ahora)
+    assert directa.recomendacion_semanal(ahora) == con_alertas.recomendacion_semanal(ahora)

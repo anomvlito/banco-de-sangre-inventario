@@ -102,6 +102,13 @@ def test_r6_reenvio_informa_solo_lo_que_sigue_vigente():
     assert (reenvio.estado, reenvio.unidades, reenvio.faltan) == (EstadoSolicitud.PARCIAL, ("U-2",), 1)
 
 
+def test_r6_reenvio_no_informa_una_unidad_que_ya_vencio():
+    banco = banco_con([_unidad("U-1", vence=HOY + timedelta(days=1))])
+    banco.solicitar(solicitud("REQ-1", "O+"), AHORA)
+    reenvio = banco.solicitar(solicitud("REQ-1", "O+"), datetime(2026, 12, 17, 0, 0))
+    assert (reenvio.estado, reenvio.unidades, reenvio.faltan) == (EstadoSolicitud.EXPIRADA, (), 1)
+
+
 def test_r6_reenvio_despues_de_transfundir_conserva_la_unidad():
     banco = banco_con([_unidad("U-1")])
     banco.solicitar(solicitud("REQ-1", "O+"), AHORA)

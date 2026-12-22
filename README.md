@@ -26,10 +26,10 @@ python3 -m pytest -q
 | Regla | Implementación | Pruebas principales |
 |---|---|---|
 | R1 vida útil | `Unidad.vence`, `Componente.vida_util` | `test_ca4_...`, `test_r1_...` |
-| R2 estados y 24 horas | `TRANSICIONES`, `Unidad.reserva_expirada_en` | `test_r2_...` |
+| R2 estados y 24 horas | `TRANSICIONES`, `BancoDeSangre._actualizar` | `test_r2_...` |
 | R3 compatibilidad | `GrupoSanguineo.puede_recibir_de` | `test_ca3_...`, `test_r3_...` |
 | R4 preferencia | `GrupoSanguineo.nivel_preferencia`, `BancoDeSangre._candidatas` | `test_ca1_...`, `test_ca2_...`, `test_r4_...` |
-| R5 vencidas | `Unidad.vencida_en`, `BancoDeSangre._descartar_vencidas` | `test_ca6_...`, `test_r5_...` |
+| R5 vencidas | `Unidad.vencida_en`, `BancoDeSangre._actualizar` | `test_ca6_...`, `test_r5_...` |
 | R6 repetidas y simultáneas | `BancoDeSangre.solicitar` | `test_ca5_...`, `test_r6_...` |
 | R7 alertas | `BancoDeSangre.alertas` | `test_ca4_...`, `test_r7_...` |
 | R8 donantes | `Donante.elegible_en`, `BancoDeSangre.donantes_elegibles` | `test_ca7_...`, `test_r8_...` |
@@ -46,6 +46,8 @@ Los siete criterios de aceptación son pruebas automáticas que leen sus datos d
 | reservada | transfundida | Se confirma su uso |
 | reservada | descartada | Vence antes de usarse |
 | reservada | disponible | Pasan 24 horas sin uso, o se reasigna (excepción explicada abajo) |
+
+Antes de responder, toda operación que recibe la fecha y hora pone el inventario al día con `BancoDeSangre._actualizar`: libera las reservas de 24 horas y descarta las vencidas. Así, la respuesta no depende de qué se consultó antes.
 
 Transfundida y descartada son estados finales. Cualquier otro cambio lanza `TransicionInvalida`. El estado es de solo lectura: cambia únicamente con los métodos de `Unidad`.
 
@@ -131,21 +133,34 @@ Para volver a pedir sangre se envía un `request_id` nuevo. Está en `BancoDeSan
 
 `tests/test_casos_borde.py` prueba los límites exactos: las 64 combinaciones de compatibilidad (R3), la unidad que vence hoy y la que vence mañana (R5), 23:59 contra 24:00 horas de reserva (R2), 3 contra 4 días de alerta (R7), 89 contra 90 días sin donar (R8), pedir justo el stock y una unidad más, y el banco vacío.
 
-`tests/test_simulacion.py` genera 500 escenarios de 30 pasos con azar de semilla fija, por lo que el resultado es reproducible. Cada paso solicita, reenvía, dona, transfunde, revisa alertas o reasigna, y el reloj avanza. Se verifica que:
+`tests/test_simulacion.py` genera 500 escenarios de 30 pasos con azar de semilla fija, por lo que el resultado es reproducible. Cada paso solicita, reenvía, dona, transfunde, revisa alertas, reasigna o pide la recomendación semanal, y el reloj avanza. Las respuestas se comparan con un modelo del banco escrito aparte en la prueba. Se verifica que:
 
-1. Las unidades elegidas son las que corresponden según R3, R4 y R5, calculadas aparte con una tabla escrita en la prueba.
+1. Las unidades elegidas son las que corresponden según R3, R4 y R5, calculadas por ese modelo con su propia tabla de compatibilidad.
 2. Un reenvío no cambia el inventario e informa solo unidades asignadas a esa solicitud (R6).
 3. Ninguna reserva dura 24 horas o más (R2).
 4. Ninguna unidad se reserva ni se transfunde vencida (R5).
 5. El registro de cambios reconstruye el estado de cada unidad, solo con transiciones permitidas (R2).
+6. Las alertas (R7) y la recomendación semanal coinciden con las del modelo.
 
-Para comprobar que la simulación detecta errores, se introdujeron cinco fallas a propósito en una copia del código: reenvío sin revisar vigencia, sin desempate por vencimiento, Rh ignorado, uso de unidades el día que vencen y reservas que nunca se liberan. La simulación falló en las cinco.
+Para comprobar que la simulación detecta errores, se introdujeron ocho fallas a propósito, cada una en una copia del código:
+
+| Falla introducida | Escenarios que fallan, de 500 |
+|---|---|
+| Ninguna (control) | 0 |
+| Rh ignorado | 394 |
+| Sin desempate por vencimiento | 352 |
+| Uso de unidades el día que vencen | 396 |
+| Reservas que nunca se liberan | 483 |
+| Vencidas que no se descartan | 447 |
+| Reenvío sin revisar vigencia | 352 |
+| Recomendación sin poner al día el inventario | 89 |
+| Plasma contado en la demanda | 294 |
 
 ## Lo que suma (sección «Suma si» del enunciado)
 
 ### Dos solicitudes simultáneas por la misma unidad
 
-**Qué se implementó.** `BancoDeSangre` tiene un único `threading.Lock`. Toda operación que lee el inventario y después cambia el estado de una unidad ocurre completa dentro de ese bloqueo: `solicitar`, `transfundir`, `reasignar`, `registrar_donacion`, `alertas` y `liberar_reservas_expiradas`. Así, buscar candidatas, elegir y reservar es un solo paso que ningún otro hilo puede interrumpir.
+**Qué se implementó.** `BancoDeSangre` tiene un único `threading.RLock`. Toda operación que lee el inventario y después cambia el estado de una unidad ocurre completa dentro de ese bloqueo: `solicitar`, `transfundir`, `reasignar`, `registrar_donacion`, `alertas`, `recomendacion_semanal` y `liberar_reservas_expiradas`. Así, buscar candidatas, elegir y reservar es un solo paso que ningún otro hilo puede interrumpir.
 
 **Por qué hace falta aunque Python tenga GIL.** El GIL impide que dos hilos ejecuten bytecode en paralelo, pero el intérprete alterna entre hilos cada pocos milisegundos. Reservar no es una sola instrucción: si el cambio de hilo ocurre entre «ver que la unidad está disponible» y «marcarla reservada», dos solicitudes ven la misma unidad libre. Sin el bloqueo, la segunda solicitud termina en un error de transición (R2) en vez de recibir una respuesta. Con el bloqueo, recibe «rechazada: sin unidades compatibles».
 
@@ -181,7 +196,7 @@ El registro parte al cargar los datos: `unidades.csv` no trae las fechas de rese
 
 **Límite importante.** La demanda se proyecta desde un solo día, porque es lo único que hay, y ese día parece armado para probar (una solicitud cada 12 minutos). El cálculo sirve; las cantidades no deben usarse como pronóstico. Con historial real se entrega la demanda diaria como parámetro.
 
-La demanda cuenta el grupo de las unidades reservadas, no el del receptor. Por eso O- aparece alto: 5 de sus unidades cubrieron a receptores B-.
+La demanda incluye solo glóbulos rojos y cuenta el grupo de las unidades reservadas, no el del receptor. Por eso O- aparece alto: 5 de sus unidades cubrieron a receptores B-.
 
 ## Qué quedó fuera
 

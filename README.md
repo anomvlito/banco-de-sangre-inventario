@@ -216,6 +216,22 @@ Cómo se validó:
 3. Se introdujeron fallas a propósito para confirmar que la simulación las detecta.
 4. El menú se probó a mano. Así se encontró que aceptaba identificadores mal escritos, y se corrigió.
 
+## Comparación: desarrollo supervisado y «semi supervisado»
+
+La solución de este repositorio se construyó por partes, con una persona decidiendo en cada paso. Para compararla, se pidió a la misma IA construir todo de nuevo con un solo prompt y sin intervención. Está en `one-shot/`: el prompt (`GOAL.txt`), las dos skills que lo guían y el código que generó (`one-shot/solucion/`).
+
+No partió de cero: las skills incluyen las decisiones ya tomadas aquí y un verificador con los resultados esperados. Por eso es «semi supervisado».
+
+Se ejecutaron las mismas 12.000 operaciones al azar en ambas versiones. Las diferencias mostraron tres casos borde que nuestras pruebas no cubrían, ya corregidos:
+
+| Caso borde | Prueba agregada |
+|---|---|
+| La recomendación semanal no liberaba antes las reservas de 24 horas | `test_suma_recomendacion_no_depende_de_haber_mirado_las_alertas` |
+| Un pedido de plasma rechazado sumaba a la demanda de glóbulos rojos | `test_demanda_observada_ignora_componentes_fuera_de_alcance` |
+| Un reenvío informaba como reservada una unidad ya vencida | `test_r6_reenvio_no_informa_una_unidad_que_ya_vencio` |
+
+También se reforzó la simulación, que ahora compara con un modelo aparte. Tras corregir, ambas versiones dan los mismos resultados y solo difieren en el tipo de error de algunos rechazos.
+
 ## Pregunta de la defensa
 
 > ¿Qué pasa con tu diseño si un hospital pide 30 unidades de O negativo de una vez y solo hay 12?

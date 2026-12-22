@@ -1,0 +1,21 @@
+/goal Construye desde cero en solucion/ el servicio de inventario del banco de sangre descrito en README.md, usando los datos de datos/, y complétalo sin pedirme nada.
+
+Antes de programar, carga la skill banco-de-sangre-contrato y lee README.md, datos/LEEME.txt, datos/ejemplos_aceptacion.json y datos/umbrales.json. El enunciado define las reglas R1 a R8 y los criterios CA1 a CA7. La skill define la estructura, la API pública, el menú, el contenido del README y las decisiones donde el enunciado calla. No las cambies ni agregues funciones fuera de ellas.
+
+El objetivo está cumplido cuando la conversación muestra todo esto:
+
+1. La salida completa de `python3 -B .claude/skills/verificar-entrega/scripts/verificar.py solucion`, ejecutado después del último cambio a solucion/, terminada en «VERIFICACION COMPLETA» con código de salida 0.
+2. La prueba de que la simulación detecta errores: en una copia temporal fuera de solucion/, cada una de estas 5 fallas, introducida por separado, hace fallar test_simulacion_las_reglas_se_cumplen_en_cualquier_orden: ignorar el Rh, quitar el desempate por vencimiento, usar unidades vencidas, no liberar reservas a las 24 horas y responder un reenvío sin revisar si la reserva sigue vigente.
+3. La salida de `git status --short` o de una comparación equivalente que muestre que README.md, datos/ y .claude/ de la raíz no cambiaron.
+4. Un cierre breve: qué se construyó, cómo ejecutarlo, y cualquier límite o supuesto que quede.
+
+Restricciones:
+- Código en Python 3.11 o superior, solo con la biblioteca estándar; pytest solo para las pruebas.
+- Código sin comentarios ni docstrings. La explicación va en solucion/README.md, en español, sin guiones largos ni emojis.
+- La fecha y hora actual entran como parámetro. Nunca se usa el reloj del sistema en la lógica.
+- Los resultados salen de aplicar las reglas a los datos. No escribas en el código los valores que espera el verificador, no debilites ni omitas pruebas y no modifiques el verificador.
+- Entregable anónimo: sin nombres, correos ni rutas personales.
+- Trabaja solo dentro de esta carpeta y en carpetas temporales. No hagas commits, push ni publiques nada.
+- En «Uso de IA» del README describe solo lo que ocurrió; no afirmes que una persona revisó o decidió algo que no hizo.
+
+Si una regla del enunciado contradice la skill o el verificador, muestra la contradicción con el dato concreto y termina ahí. Detente también después de 25 turnos e informa qué quedó pendiente.
